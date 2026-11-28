@@ -8,8 +8,8 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="ar.css">
     <script src="tema.js"></script>
-    <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
-    <script src="ar-juego.js"></script>
+    <!-- A-Frame NO se carga aquí: ar-juego.js lo descarga al pulsar «Iniciar» (carga diferida = mejor rendimiento móvil) -->
+    <script src="ar-juego.js" defer></script>
 </head>
 <body>
 
@@ -60,14 +60,16 @@
             <div class="ar-escena-wrap" id="ar-escena-wrap">
                 <video id="ar-video" class="ar-video" playsinline muted hidden></video>
 
+                <!-- La escena vive en una plantilla inerte; ar-juego.js la inserta cuando A-Frame termina de cargar -->
+                <template id="tpl-escena-ar">
                 <a-scene embedded
                          class="ar-escena"
-                         renderer="antialias: true; alpha: true; colorManagement: true; maxCanvasWidth: 1920; maxCanvasHeight: 1920"
+                         renderer="antialias: true; alpha: true; colorManagement: true; maxCanvasWidth: 1280; maxCanvasHeight: 1280"
                          xr-mode-ui="enabled: true; XRMode: ar"
                          loading-screen="enabled: false"
                          reloj-ar
                          cursor="rayOrigin: mouse; fuse: false"
-                         raycaster="objects: .interactivo; far: 30">
+                         raycaster="objects: .interactivo; far: 30; interval: 80">
 
                     <a-entity light="type: ambient; color: #b9b3e6; intensity: 0.7"></a-entity>
                     <a-entity light="type: directional; color: #ffffff; intensity: 1.6" position="1.5 3 2"></a-entity>
@@ -84,7 +86,7 @@
                     <a-entity id="ar-camara" camera position="0 1.6 0" look-controls="magicWindowTrackingEnabled: true" wasd-controls="enabled: false">
                         <a-entity id="ar-cursor-mirada"
                                   cursor="fuse: true; fuseTimeout: 800"
-                                  raycaster="objects: .interactivo; far: 30"
+                                  raycaster="objects: .interactivo; far: 30; interval: 80"
                                   position="0 0 -1"
                                   geometry="primitive: ring; radiusInner: 0.012; radiusOuter: 0.02"
                                   material="shader: flat; color: #22d3ee; opacity: 0.9; transparent: true"
@@ -93,9 +95,10 @@
                                   animation__click="property: scale; startEvents: click; easing: easeOutCubic; dur: 200; from: 2 2 2; to: 1 1 1"></a-entity>
                     </a-entity>
                 </a-scene>
+                </template>
 
                 <!-- HUD sobre la escena -->
-                <div class="ar-hud" aria-label="Indicadores del juego">
+                <div class="ar-hud" role="group" aria-label="Indicadores del juego">
                     <div class="ar-chip"><span>Ensamblaje</span><strong id="hud-piezas">0/5</strong></div>
                     <div class="ar-chip"><span>Nivel</span><strong id="hud-nivel">1</strong></div>
                     <div class="ar-chip"><span>Puntaje</span><strong id="hud-puntaje">0</strong></div>
