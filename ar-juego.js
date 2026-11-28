@@ -1,7 +1,8 @@
 /* =========================================================
    ar-juego.js — Minijuego WebAR "Ensamblaje de Núcleo / Arsenal 3D"
-   Script clásico: se carga DESPUÉS de A-Frame y ANTES de <a-scene>
-   para registrar los componentes a tiempo.
+   Script clásico con defer. A-Frame se descarga SOLO al pulsar «Iniciar»
+   (asegurarMotor): la carga inicial de la página queda en HTML + CSS,
+   sin render loop ni raycasters, y el puntaje móvil de Lighthouse sube.
    Módulos internos:
      1. Almacen   → localStorage (récords + historial)
      2. Piezas    → construcción con geometrías compuestas A-Frame
@@ -141,6 +142,9 @@
     return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
   }
 
+  // Se registran cuando A-Frame ya está cargado (carga diferida, ver asegurarMotor)
+  function registrarComponentes() {
+  if (AFRAME.components['pieza-ar']) return;
   AFRAME.registerComponent('pieza-ar', {
     schema: {
       indice: { type: 'int', default: 0 }
@@ -255,10 +259,13 @@
   });
 
   // Reloj de juego: componente en <a-scene>, corre dentro del render loop
-  var hookTick = null;
   AFRAME.registerComponent('reloj-ar', {
     tick: function (t, dtMs) { if (hookTick) hookTick(t, dtMs); }
   });
+
+  }
+
+  var hookTick = null;
 
   function refrescarRaycasters() {
     document.querySelectorAll('[raycaster]').forEach(function (el) {
@@ -287,8 +294,10 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     var $ = function (id) { return document.getElementById(id); };
-    var escena = document.querySelector('a-scene');
-    if (!escena) return;
+    var plantilla = $('tpl-escena-ar');
+    if (!plantilla) return;
+    var escena = null;
+    var URL_AFRAME = 'https://aframe.io/releases/1.6.0/aframe.min.js';
 
     var ui = {
       piezas: $('hud-piezas'), nivel: $('hud-nivel'), puntaje: $('hud-puntaje'),
@@ -549,12 +558,12 @@
 
     ui.ovMain.addEventListener('click', function () {
       if (juego.estado === 'ronda-completa') { juego.nivel++; iniciarRonda(); }
-      else iniciarPartida();
+      else conMotor(iniciarPartida);
     });
     ui.ovSec.addEventListener('click', function () {
       if (juego.estado === 'ronda-completa') finPartida('Terminada');
     });
-    ui.btnIniciar.addEventListener('click', iniciarPartida);
+    ui.btnIniciar.addEventListener('click', function () { conMotor(iniciarPartida); });
 
     // Limpieza en dos pasos (sin diálogos bloqueantes)
     var confirmTimer = null;
@@ -578,7 +587,7 @@
 
     /* ---------- Cámara (passthrough por webcam) ---------- */
     var stream = null;
-    var cielo = $('ar-cielo'), suelo = $('ar-suelo');
+    var cielo = null, suelo = null; // existen cuando la escena se inserta
     function camaraOn() {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         anunciar('Este navegador no permite usar la cámara. Sigue jugando en modo escritorio.');
@@ -617,7 +626,9 @@
       ui.btnCamara.setAttribute('aria-pressed', 'false');
       ui.btnCamara.textContent = 'Activar cámara AR';
     }
-    ui.btnCamara.addEventListener('click', function () { stream ? camaraOff() : camaraOn(); });
+    ui.btnCamara.addEventListener('click', function () {
+      if (stream) camaraOff(); else conMotor(camaraOn);
+    });
 
     function mostrarAviso(t) {
       var a = $('ar-aviso');
@@ -629,6 +640,7 @@
 
     /* ---------- Tema: color del cielo virtual ---------- */
     function temaEscena() {
+      if (!cielo) return;
       var oscuro = document.documentElement.getAttribute('data-theme') === 'dark';
       cielo.setAttribute('color', oscuro ? '#0b1020' : '#d9dcf2');
       suelo.setAttribute('material', 'color', oscuro ? '#2a3560' : '#9aa3d6');
@@ -638,16 +650,60 @@
     // Libera la cámara al salir
     window.addEventListener('pagehide', function () { if (stream) camaraOff(); });
 
-    function listo() {
-      construirEscena();
-      temaEscena();
-      pintarHud(); pintarRecords(); pintarTabla();
+    /* ---------- Carga diferida del motor A-Frame ---------- */
+    var motor = null;
+    function cargarScript(src) {
+      return new Promise(function (ok, falla) {
+        var s = document.createElement('script');
+        s.src = src;
+        s.onload = ok;
+        s.onerror = function () { falla(new Error('No se pudo cargar ' + src)); };
+        document.head.appendChild(s);
+      });
+    }
+    function bloquearBotones(b) { ui.ovMain.disabled = b; ui.btnIniciar.disabled = b; ui.btnCamara.disabled = b; }
+
+    function asegurarMotor() {
+      if (motor) return motor;
+      bloquearBotones(true);
+      mostrarOverlay('Preparando la escena', 'Cargando el motor 3D (A-Frame)…', 'Cargando…', null);
+      anunciar('Cargando el motor 3D.');
+      motor = (window.AFRAME ? Promise.resolve() : cargarScript(URL_AFRAME))
+        .then(function () {
+          registrarComponentes();
+          $('ar-video').after(plantilla.content.cloneNode(true));
+          escena = ui.contenedor.querySelector('a-scene');
+          cielo = $('ar-cielo'); suelo = $('ar-suelo');
+          return new Promise(function (ok) {
+            if (escena.hasLoaded) ok(); else escena.addEventListener('loaded', ok, { once: true });
+          });
+        })
+        .then(function () {
+          construirEscena();
+          temaEscena();
+          bloquearBotones(false);
+          overlayInicial();
+        })
+        .catch(function (err) {
+          console.error('[AR]', err);
+          motor = null;
+          bloquearBotones(false);
+          mostrarOverlay('No se pudo cargar A-Frame', 'Revisa tu conexión a internet e inténtalo de nuevo.', 'Reintentar', null);
+          throw err;
+        });
+      return motor;
+    }
+    function conMotor(accion) { asegurarMotor().then(accion).catch(function () {}); }
+
+    function overlayInicial() {
       mostrarOverlay('Ensamblaje de Núcleo',
         'Escanea las 5 piezas flotantes con el cursor (clic, toque o mirada sostenida) antes de que acabe el tiempo. ' +
         'Cada pieza vuela a su silueta holográfica para armar el arsenal.',
         'Iniciar partida', null);
     }
-    if (escena.hasLoaded) listo();
-    else escena.addEventListener('loaded', listo, { once: true });
+
+    // Estado inicial: HUD, récords y tabla sin cargar A-Frame
+    pintarHud(); pintarRecords(); pintarTabla();
+    overlayInicial();
   });
 })();
